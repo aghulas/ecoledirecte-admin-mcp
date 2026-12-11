@@ -82,6 +82,17 @@ Plusieurs sessions travaillent sur ce dépôt : suivre `CLAUDE.md` à la racine 
 - Directement : serveur `ecoledirecte-secretariat` (instance du serveur perso sur le compte du secrétariat) — `ed_perso_messages_list` (ne marque rien lu), `ed_perso_message_lire` (remet en non lu par défaut), pièces jointes listées.
 - Secours : les notifications qu'EcoleDirecte envoie à la boîte mail du secrétariat (`sender=information@ecoledirecte.fr`) — objet et texte, sans les pièces jointes.
 
+## Pré-inscriptions en ligne (v0.16.0, 11/12/2026)
+
+- Module `ecoledirecte_admin_mcp/preinscription.py`, indépendant du client admin : l'API du formulaire `preinscriptions.ecoledirecte.com` est **publique** (ni login ni jeton, pas de captcha), désignée par le RNE. Relevé complet : `docs/cartographie-api-preinscription.md`.
+- Trois outils : `ed_admin_preinscription_referentiel`, `ed_admin_preinscription_lieux`, `ed_admin_preinscription_envoyer` (simulation par défaut, `confirm=True` + `ED_ADMIN_PREINSCRIPTION_ACTIF=1` pour envoyer). Seul `envoiDossier` écrit ; la table `_CHEMINS` ferme tout autre appel.
+- **Ne rien deviner** : tout format non relevé est refusé avec un message clair (responsable à une autre adresse, commune de naissance choisie dans la liste, nationalité non française, régime, options, dépôt de pièces, plusieurs vœux). Pour en ouvrir un : le relever d'abord.
+- **Relever sans envoyer** : dans le navigateur intégré, sur le formulaire, remplacer `XMLHttpRequest.prototype.send` par une version qui enregistre le corps et **ne transmet pas** l'appel `envoiDossier`, remplir une fiche fictive, valider, lire le corps enregistré, puis quitter la page. Le formulaire est en Angular : le code postal se tape touche par touche (la liste des communes n'apparaît pas sinon) et une classe choisie deux fois laisse le formulaire invalide (recharger la page).
+- `eleveExiste` plante (code 550) si l'élève n'a pas la forme complète du dossier : toujours lui passer l'élève tel qu'il sera envoyé.
+- Questions, pièces et formation se règlent classe par classe côté établissement : relire le référentiel avant chaque campagne, ne rien coder en dur.
+- Journal des envois : empreintes SHA-256 seulement, jamais de nom ; ne pas y ajouter de champ nominatif.
+- Tests : `tests/test_preinscription.py` (données synthétiques, `respx`). L'API n'est pas joignable depuis une session cloud : la validation en réel se fait sur le poste, d'abord par une **simulation**.
+
 ## Tests
 
 - `.venv/bin/python -m pytest -q` : tous verts avant tout commit ; ajouter des tests sans réseau (respx, faux client) pour chaque garde-fou.

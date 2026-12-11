@@ -22,6 +22,9 @@ EXCEPTIONS D'ÉCRITURE (explicites, voir aussi README) :
 SUPERVISION EN LECTURE (04/10/2026) : `ed_admin_emploi_du_temps` ouvre l'espace
 d'un enseignant pour lire son emploi du temps (verbe=get uniquement, edt.py),
 ED_ADMIN_EDT_ACTIF=1.
+PRÉ-INSCRIPTIONS (11/12/2026) : `ed_admin_preinscription_envoyer` dépose un dossier
+dans les pré-inscriptions de l'établissement par l'API PUBLIQUE du formulaire
+(preinscription.py, sans jeton admin), ED_ADMIN_PREINSCRIPTION_ACTIF=1.
 Tous les autres outils restent strictement lecture seule.
 """
 from __future__ import annotations
@@ -34,6 +37,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from . import connecteurs as connecteurs_mod
 from . import parametres_catalogue as catalogue
+from . import preinscription as preins
 from .activation import compute_activation
 from .client import EcoleDirecteAdminClient, redact_user
 from .demandes import demande_activites, demande_coordonnees, demande_telephones
@@ -692,3 +696,98 @@ async def ed_admin_demander_changement_mdp(role: str, id_utilisateur: int,
 
     `role` : eleve, responsable, conjoint, personnel ou professeur (ou E/1/2/A/P)."""
     return await _codes_demander_mdp(_get_client(), role, id_utilisateur, confirm)
+
+
+# --- Pré-inscriptions en ligne (API publique du formulaire, preinscription.py) ---
+
+_preins_client: preins.PreinscriptionClient | None = None
+
+
+def _get_preins() -> preins.PreinscriptionClient:
+    global _preins_client
+    if _preins_client is None:
+        _preins_client = preins.PreinscriptionClient()
+    return _preins_client
+
+
+async def _rne_preinscription(rne: str | None) -> str:
+    """RNE du formulaire : argument, sinon ED_ADMIN_PREINSCRIPTION_RNE, sinon
+    l'unique établissement du compte admin connecté."""
+    if rne:
+        return rne
+    if os.environ.get("ED_ADMIN_PREINSCRIPTION_RNE"):
+        return os.environ["ED_ADMIN_PREINSCRIPTION_RNE"]
+    etabs = (await _get_client().session_info()).get("etablissements") or []
+    if len(etabs) != 1 or not etabs[0].get("RNE"):
+        raise ToolError("Plusieurs établissements (ou aucun) sur ce compte : préciser « rne ».")
+    return etabs[0]["RNE"]
+
+
+@mcp.tool()
+async def ed_admin_preinscription_referentiel(rne: str | None = None) -> Any:
+    """Ce que propose le formulaire public de pré-inscription de l'établissement
+    (preinscriptions.ecoledirecte.com) : site actif ou non, années scolaires,
+    classes ouvertes avec leurs questions complémentaires et leurs pièces, codes des
+    formations actuelles, civilités, liens de parenté, catégories
+    socio-professionnelles, champs obligatoires. Pour chaque classe,
+    `envoi_possible` dit si `ed_admin_preinscription_envoyer` sait l'envoyer.
+    Lecture seule, API publique (aucune donnée de famille). À lire avant de
+    préparer un dossier."""
+    return await preins.referentiel(_get_preins(), await _rne_preinscription(rne))
+
+
+@mcp.tool()
+async def ed_admin_preinscription_lieux(code_postal: str | None = None, departement: str | None = None,
+                                        ville: str | None = None, code_commune: str | None = None,
+                                        rne: str | None = None) -> Any:
+    """Recherches du formulaire de pré-inscription, en lecture seule :
+    - `code_postal` : communes de ce code postal (libellé exact à donner comme
+      « ville » d'un responsable, et code INSEE) ;
+    - `departement` (ex. '77') + `ville` (partie du nom) : communes du département,
+      pour trouver le code INSEE de la commune de l'école actuelle ;
+    - `code_commune` (code INSEE) : établissements scolaires de la commune, avec le
+      code à donner dans « etablissement_actuel »."""
+    return await preins.lieux(_get_preins(), await _rne_preinscription(rne), code_postal, departement, ville, code_commune)
+
+
+@mcp.tool()
+async def ed_admin_preinscription_envoyer(dossier: dict[str, Any], confirm: bool = False, repere: str = "",
+                                          forcer_doublon: bool = False, rne: str | None = None) -> Any:
+    """ÉCRITURE — envoie UN dossier de pré-inscription à l'établissement, comme si
+    la famille avait rempli le formulaire public. Sert à reprendre des demandes
+    reçues par un autre canal (formulaire du site web, papier).
+
+    Sans confirm=True (par défaut) : SIMULATION — le dossier est contrôlé contre le
+    référentiel, les communes et les établissements, et un récapitulatif de ce qui
+    partirait est renvoyé, avec les élèves déjà pré-inscrits. Rien n'est envoyé.
+    TOUJOURS montrer ce récapitulatif et obtenir l'accord explicite de
+    l'utilisateur en conversation avant confirm=True : un dossier envoyé arrive
+    dans Charlemagne et ne peut pas être retiré par cet outil.
+
+    `dossier` :
+      {"responsables": [
+         {"civilite": "Mme", "nom": "…", "prenom": "…", "adresse": "…", "code_postal": "…",
+          "ville": "<libellé exact, voir ed_admin_preinscription_lieux>", "mobile": "…",
+          "email": "…", "csp": "99"},
+         {"civilite": "M.", "nom": "…", "prenom": "…", "email": "…", "csp": "99"}   # conjoint, même adresse, facultatif
+       ],
+       "eleves": [
+         {"nom": "…", "prenom": "…", "sexe": "F", "date_naissance": "JJ/MM/AAAA",
+          "ville_naissance": "…", "lien_responsable1": "MS", "lien_responsable2": "PS",
+          "etablissement_actuel": {"code_commune": "<INSEE>", "code": "<RNE de l'école>"},  # ou null si non scolarisé
+          "formation_actuelle": "CP",          # code du référentiel, ou "AUTRE"
+          "annee_scolaire": "2027/2028", "classe": "06-CE1",
+          "reponses": {"<id de la question>": "non"}}
+       ]}
+    Facultatifs : nom_naissance, telephone, profession, societe, situation_familiale,
+    complement1, complement2 (responsable) ; autres_prenoms (élève).
+
+    Garde-fous : ED_ADMIN_PREINSCRIPTION_ACTIF=1 (jamais sur Azure) ; refus de tout
+    ce qui n'a pas été relevé (autre adresse, régime, options, pièces, naissance
+    choisie dans la liste, nationalité non française) ; refus d'un élève déjà
+    envoyé (journal local sans nom) ou déjà pré-inscrit selon EcoleDirecte, sauf
+    `forcer_doublon=True` demandé explicitement. `repere` : référence libre de la
+    demande d'origine (ex. « site 43 »), notée au journal. Ne jamais inventer une
+    valeur : ce qui est inconnu se saisit « À compléter » et se signale."""
+    return await preins.envoyer_dossier(_get_preins(), await _rne_preinscription(rne), dossier, confirm,
+                                        repere=repere, forcer_doublon=forcer_doublon)
