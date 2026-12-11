@@ -98,6 +98,28 @@ Une seule fois, dans le Terminal :
 
 `role` : `eleve`, `responsable`, `conjoint`, `personnel` ou `professeur` (ou le code court `E`/`1`/`2`/`A`/`P`).
 
+### Pré-inscriptions en ligne (11/12/2026)
+
+Trois outils sur l'API publique du formulaire `preinscriptions.ecoledirecte.com` (module
+`preinscription.py`, son propre client HTTP, sans jeton), pour **reprendre des demandes reçues par un autre
+canal** (formulaire du site web, papier). Relevé : [`docs/cartographie-api-preinscription.md`](docs/cartographie-api-preinscription.md).
+
+| Outil | Rôle |
+|---|---|
+| `ed_admin_preinscription_referentiel(rne?)` | ce que le formulaire propose : classes ouvertes, questions et pièces par classe, années, codes (formations, liens, CSP) ; `envoi_possible` par classe |
+| `ed_admin_preinscription_lieux(code_postal? / departement?+ville? / code_commune?)` | communes d'un code postal, communes d'un département, établissements scolaires d'une commune |
+| `ed_admin_preinscription_envoyer(dossier, confirm?, repere?, forcer_doublon?)` | simulation par défaut (contrôles + récapitulatif + élèves déjà pré-inscrits) ; `confirm=True` envoie le dossier |
+
+- RNE : argument `rne`, sinon `ED_ADMIN_PREINSCRIPTION_RNE`, sinon l'unique établissement du compte admin.
+- Envoi : `ED_ADMIN_PREINSCRIPTION_ACTIF=1` (jamais sur Azure). Un dossier envoyé arrive dans Charlemagne et
+  ne peut pas être retiré par le connecteur.
+- Doublons : refus si l'élève est au journal local (`~/.ecoledirecte-admin-mcp/preinscriptions-envoyees.json`,
+  empreintes SHA-256, **aucun nom**, 0600 ; chemin : `ED_ADMIN_PREINSCRIPTION_JOURNAL`) ou si EcoleDirecte le
+  connaît déjà (`eleveExiste`).
+- Refusé faute de relevé : responsable à une autre adresse, commune de naissance choisie dans la liste,
+  nationalité non française, régime, options, dépôt de pièces, classe à pièce obligatoire.
+- Le connecteur ne lit pas les dossiers reçus : ils se traitent dans Charlemagne.
+
 ## Garde-fous (testés, `pytest`)
 
 - Seul `verbe=get` peut partir du client par la route générique ; les écritures
@@ -125,6 +147,7 @@ Une seule fois, dans le Terminal :
 | `ed_admin_codes_connexion_regenerer` | 17/10/2026 | `ED_ADMIN_COMPTES_ACTIF=1` + `ED_ADMIN_CODES_DIR` | §11 ; `DELETE` puis `GET compteOrigineED` ; ⚠️ casse les associations de comptes ; comptes jamais activés |
 | `ed_admin_compte_debloquer` | 17/10/2026 | `ED_ADMIN_COMPTES_ACTIF=1` | §11 ; `DELETE blockingState` ; aperçu = état de blocage ; aucun secret |
 | `ed_admin_demander_changement_mdp` | 17/10/2026 | `ED_ADMIN_COMPTES_ACTIF=1` | §11 ; `PUT compteOrigineED` ; message au prochain login ; aucun secret, ne casse pas les associations |
+| `ed_admin_preinscription_envoyer` | 11/12/2026 | `ED_ADMIN_PREINSCRIPTION_ACTIF=1` | `docs/cartographie-api-preinscription.md` ; API **publique** du formulaire de pré-inscription (aucun jeton admin) ; un dossier = 1 ou 2 responsables + élèves ; refuse tout format non relevé et tout élève déjà pré-inscrit ; journal local sans nom |
 
 Communs aux outils d'écriture : simulation par défaut, `confirm=True` seulement après accord
 explicite en conversation, activation par variable d'environnement (jamais sur Azure). Les codes
