@@ -411,8 +411,10 @@ async def ed_admin_parametre_set(libelle: str, valeur: str, confirm: bool = Fals
 
     Refusé aussi, avant tout appel réseau, pour un libellé absent du catalogue
     (l'API accepterait une faute de frappe sans rien changer au vrai réglage).
-    Les valeurs stockées en base64 (adresse, présentation de la page contact…)
-    s'écrivent en clair : l'encodage est fait par l'outil.
+    Les valeurs stockées en base64 (adresse et présentation de la page contact,
+    en-tête et page de confirmation des pré-inscriptions) s'écrivent en clair :
+    l'encodage est fait par l'outil, envoyé comme le front (`encoded: true`).
+    `coherent: false` après une écriture = relire le rendu sur le site concerné.
 
     `libelle` = identifiant exact du paramètre (ex. 'Sites/Familles/Actif',
     trouvable via ed_admin_parametres_catalogue). `valeur` = nouvelle valeur en

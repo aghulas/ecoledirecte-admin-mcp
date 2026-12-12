@@ -168,6 +168,15 @@ def redact_user(user: dict[str, Any], include_sensitive: bool = False) -> dict[s
     return {k: v for k, v in user.items() if k not in SETTINGS.sensitive_user_fields}
 
 
+def _meme_texte(relu: str | None, demande: str) -> bool:
+    """Compare un texte relu (décodé) au texte demandé, aux fins de ligne près
+    (le serveur peut rendre des CRLF et des espaces de fin)."""
+    if relu is None:
+        return False
+    norm = lambda s: "\n".join(l.rstrip() for l in s.replace("\r\n", "\n").replace("\r", "\n").split("\n")).strip()
+    return norm(relu) == norm(demande)
+
+
 class EcoleDirecteAdminClient:
     def __init__(self, auth: AdminAuth | None = None, http: httpx.AsyncClient | None = None):
         self._auth = auth or AdminAuth()
@@ -423,6 +432,12 @@ class EcoleDirecteAdminClient:
                 "message": "Aperçu seulement, rien n'a été écrit — rappelle avec confirm=True pour appliquer.",
             }
         entry["valeur"] = valeur_envoyee
+        if base64_:
+            # Le front admin envoie `{libelle, encoded: true, valeur: <base64>}` (dicoParams
+            # + filtre base64encode). Renvoyer l'entrée lue telle quelle (`encoded: false`)
+            # fait encoder la valeur une seconde fois par le serveur : le site qui la lit
+            # affiche alors du base64 (incident du 12/12/2026, en-tête des pré-inscriptions).
+            entry["encoded"] = True
         session = await self._auth.ensure_session(self._http)
         payload = await self._post_write_raw("parametres", {"parametres": [entry]}, session.token)
         code = payload.get("code")
@@ -439,7 +454,8 @@ class EcoleDirecteAdminClient:
             "valeur_demandee": valeur,
             "valeur_apres": lisible(valeur_apres) if valeur_apres else valeur_apres,
             "ecriture_effectuee": True,
-            "coherent": valeur_apres == valeur_envoyee,
+            "coherent": (_meme_texte(lisible(valeur_apres) if valeur_apres else valeur_apres, valeur)
+                         if base64_ else valeur_apres == valeur_envoyee),
         }
 
     async def ecrire_activation_connecteur(self, valeurs: dict[str, str]) -> dict[str, Any]:
