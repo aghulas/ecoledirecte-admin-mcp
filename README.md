@@ -187,7 +187,9 @@ dynamiques), relevé dans le JavaScript public du front admin, sert à :
   entreprises » › rubrique), pour lire une rubrique entière
   (`ed_admin_parametrage_lire`) ;
 - décoder / encoder les valeurs stockées en base64 (adresse et présentation de la
-  page contact, textes des pré-inscriptions).
+  page contact, textes des pré-inscriptions). À l'écriture, la valeur part encodée
+  une fois avec `encoded: true`, comme le fait le front admin ; sans ce drapeau le
+  serveur l'encode une seconde fois et le site affiche du base64.
 
 `certain: false` marque les libellés que le front construit pour plusieurs
 profils (`"Sites/" + realTypeUser + ...`) : ils peuvent ne pas exister pour l'un

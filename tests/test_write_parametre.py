@@ -141,3 +141,54 @@ async def test_tool_default_confirm_false_previews_only(tmp_path, monkeypatch):
     result = await server.ed_admin_parametre_set("Sites/Familles/Actif", "1")
     assert result["ecriture_effectuee"] is False
     assert len(route.calls) == 1  # lecture seule, pas d'écriture
+
+
+# ---- paramètre stocké en base64 : envoyé encodé UNE fois, avec encoded=True comme le front ----
+@respx.mock
+async def test_base64_param_sent_once_encoded_with_flag(tmp_path):
+    import base64
+
+    libelle = "Sites/Inscriptions/Entete"
+    texte = "<b>Avant de commencer</b>\nLigne accentuée : é à ç"
+    b64 = base64.b64encode(texte.encode("utf-8")).decode("ascii")
+    ancien = base64.b64encode(b"Ancien texte").decode("ascii")
+    # Le serveur rend un base64 « MIME » (lignes de 76 caractères) et encoded=False en lecture.
+    mime = "\n".join(b64[i:i + 76] for i in range(0, len(b64), 76))
+    route = respx.post(url__startswith=f"{API}parametres.awp").mock(
+        side_effect=[
+            ok({"parametres": [{"libelle": libelle, "valeur": ancien, "encoded": False}]}, token="tok-1"),
+            ok({"parametres": [{"libelle": libelle, "valeur": mime}]}, token="tok-2"),
+            ok({"parametres": [{"libelle": libelle, "valeur": mime, "encoded": False}]}, token="tok-3"),
+        ]
+    )
+    client = EcoleDirecteAdminClient(auth=fake_auth(tmp_path))
+    result = await client.set_parametre(libelle, texte, confirm=True)
+
+    sent = decode_body(route.calls[1].request)
+    assert sent["parametres"] == [{"libelle": libelle, "valeur": b64, "encoded": True}]
+    assert result["valeur_avant"] == "Ancien texte"
+    assert result["valeur_apres"] == texte
+    assert result["coherent"] is True
+    await client.aclose()
+
+
+# ---- double encodage côté serveur : signalé par coherent=False ----
+@respx.mock
+async def test_base64_param_double_encoding_is_flagged(tmp_path):
+    import base64
+
+    libelle = "Sites/Inscriptions/ContenuMail"
+    texte = "Merci pour votre demande."
+    b64 = base64.b64encode(texte.encode("utf-8")).decode("ascii")
+    double = base64.b64encode(b64.encode("ascii")).decode("ascii")
+    respx.post(url__startswith=f"{API}parametres.awp").mock(
+        side_effect=[
+            ok({"parametres": [{"libelle": libelle, "valeur": "", "encoded": False}]}, token="tok-1"),
+            ok({"parametres": [{"libelle": libelle, "valeur": double}]}, token="tok-2"),
+            ok({"parametres": [{"libelle": libelle, "valeur": double, "encoded": False}]}, token="tok-3"),
+        ]
+    )
+    client = EcoleDirecteAdminClient(auth=fake_auth(tmp_path))
+    result = await client.set_parametre(libelle, texte, confirm=True)
+    assert result["coherent"] is False
+    await client.aclose()

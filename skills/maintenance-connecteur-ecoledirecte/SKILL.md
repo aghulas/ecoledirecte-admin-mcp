@@ -93,6 +93,10 @@ Plusieurs sessions travaillent sur ce dépôt : suivre `CLAUDE.md` à la racine 
 - Journal des envois : empreintes SHA-256 seulement, jamais de nom ; ne pas y ajouter de champ nominatif.
 - Tests : `tests/test_preinscription.py` (données synthétiques, `respx`). L'API n'est pas joignable depuis une session cloud : la validation en réel se fait sur le poste, d'abord par une **simulation**.
 
+## Paramètres stockés en base64
+
+Quatre paramètres (adresse et présentation de la page contact, en-tête et page de confirmation des pré-inscriptions) sont déclarés `encoded: true` dans les `dicoParams` du front admin : le front encode la valeur (filtre `base64encode`) et l'envoie avec `encoded: true`. La lecture rend le base64 avec `encoded: false` ; renvoyer cette entrée telle quelle fait encoder la valeur une seconde fois par le serveur, et le site qui la lit affiche du base64. `set_parametre` force donc `encoded: true` pour ces paramètres (v0.16.1) et compare le texte relu, décodé, au texte demandé (`coherent`). Après toute écriture d'un texte affiché aux familles, contrôler le rendu sur le site lui-même.
+
 ## Tests
 
 - `.venv/bin/python -m pytest -q` : tous verts avant tout commit ; ajouter des tests sans réseau (respx, faux client) pour chaque garde-fou.
