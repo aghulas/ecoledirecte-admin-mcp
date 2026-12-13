@@ -55,6 +55,7 @@ _CHEMINS: dict[str, str] = {
     "v3/preinscription/etablissements": "get",
     "v3/preinscription/eleveExiste": "get",
     "v3/preinscription/envoiDossier": "post",
+    "v3/televersement": "post",   # dépôt d'un fichier de pièce (mode=PREINS), avant envoiDossier
     "v3/villes": "get",
     "v3/departements": "get",
     "v3/codesSocioP": "get",
@@ -66,6 +67,21 @@ DEPARTEMENT_ETRANGER = "999"
 _OPTION_VIDE = "Veuillez sélectionner une option"
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _RNE = re.compile(r"^\d{7}[A-Za-z]$")
+
+
+# Types acceptés par le formulaire public (images, pdf, odt, doc, docx). Seuls les PDF
+# et les images se fusionnent en un document de plusieurs pages.
+_TYPES_PIECE = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+                ".odt": "application/vnd.oasis.opendocument.text", ".doc": "application/msword",
+                ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+_TYPES_FUSIONNABLES = {".pdf", ".jpg", ".jpeg", ".png"}
+PIECE_TAILLE_MAX = int(os.environ.get("ED_PREINS_PIECE_MAX_MO", "20")) * 1024 * 1024
+
+
+def racines_pieces() -> list[Path]:
+    """Dossiers d'où un fichier de pièce peut être lu (défaut : ~/Charlemagne)."""
+    brut = os.environ.get("ED_PREINS_PIECES_RACINES") or str(Path.home() / "Charlemagne")
+    return [Path(x).expanduser().resolve() for x in brut.split(os.pathsep) if x.strip()]
 
 
 class PreinscriptionError(ToolError):
@@ -157,6 +173,32 @@ class PreinscriptionClient:
         forme complète du dossier : on lui passe l'élève tel qu'il sera envoyé."""
         data = await self._appel("v3/preinscription/eleveExiste", "get", None, {"codeOgec": rne, "eleve": eleve})
         return bool((data or {}).get("existe"))
+
+    async def televerser(self, fichier: Path, precedent: str | None = None) -> str:
+        """Dépose un fichier de pièce comme le fait le front (`uploadFile`) : multipart
+        `data` = {"fichierPrecedent": {"unc": …}} (absent pour la première page) + `file`.
+        Renvoie l'`unc` du fichier déposé — pour une pièce en plusieurs fichiers, l'`unc`
+        du document fusionné par le serveur. Ne crée aucun dossier : seul envoiDossier le fait."""
+        chemin, verbe = "v3/televersement", "post"
+        if _CHEMINS.get(chemin) != verbe:
+            raise PreinscriptionError(f"Appel non autorisé par ce module : {verbe} {chemin}.")
+        data = {"fichierPrecedent": {"unc": precedent}} if precedent else {}
+        try:
+            rep = await self._http.post(
+                f"{API_RACINE}{chemin}.awp", params={"verbe": verbe, "mode": "PREINS", "v": VERSION_FRONT},
+                data={"data": json.dumps(data)},
+                files={"file": (fichier.name, fichier.read_bytes(), _TYPES_PIECE[fichier.suffix.lower()])})
+        except httpx.HTTPError as exc:
+            raise PreinscriptionError(f"Dépôt de pièce : API injoignable ({type(exc).__name__}).") from None
+        try:
+            corps = rep.json()
+        except ValueError:
+            raise PreinscriptionError(f"Dépôt de pièce : réponse illisible (HTTP {rep.status_code}).") from None
+        unc = (corps.get("data") or {}).get("unc") if isinstance(corps, dict) and corps.get("code") == 200 else None
+        if not unc:
+            code = corps.get("code") if isinstance(corps, dict) else None
+            raise PreinscriptionError(f"Dépôt de pièce refusé par l'API (code {code}).")
+        return str(unc)
 
     async def envoyer(self, rne: str, inscriptions: dict[str, Any]) -> None:
         """SEULE écriture du module : dépose le dossier dans les pré-inscriptions de l'établissement."""
@@ -484,6 +526,62 @@ def recapitulatif(inscriptions: dict[str, Any]) -> dict[str, Any]:
             "eleves": [eleve(e) for e in inscriptions["eleves"]]}
 
 
+# --------------------------------------------------------------------------- pièces
+def plan_pieces(saisie: Any, eleve: dict[str, Any], ou: str) -> list[dict[str, Any]]:
+    """Contrôle les pièces demandées pour un élève — `[{"piece": "<libellé>", "fichiers": [chemins]}]` —
+    contre les pièces de sa classe et les fichiers locaux. Rien n'est lu ni déposé ici."""
+    if saisie in (None, [], ()):
+        return []
+    if not isinstance(saisie, list):
+        raise PreinscriptionError(f"{ou} : « pieces » attend une liste de {{\"piece\", \"fichiers\"}}.")
+    connues = {_norm(p.get("libelle")): p for p in eleve.get("piecesDossier") or []}
+    racines, plan, vues = racines_pieces(), [], set()
+    for item in saisie:
+        if not isinstance(item, dict) or set(item) - {"piece", "fichiers"}:
+            raise PreinscriptionError(f"{ou} : une pièce s'écrit {{\"piece\": \"<libellé>\", \"fichiers\": [\"<chemin>\"]}}.")
+        piece = connues.get(_norm(item.get("piece")))
+        if piece is None:
+            raise PreinscriptionError(f"{ou} : pièce {item.get('piece')!r} absente de la classe demandée "
+                                      f"({' / '.join(str(p.get('libelle')) for p in connues.values()) or 'aucune pièce'}).")
+        if piece.get("id") in vues:
+            raise PreinscriptionError(f"{ou} : la pièce {piece.get('libelle')!r} est citée deux fois (regrouper ses fichiers).")
+        vues.add(piece.get("id"))
+        fichiers = item.get("fichiers")
+        if not isinstance(fichiers, list) or not fichiers:
+            raise PreinscriptionError(f"{ou} : aucun fichier pour la pièce {piece.get('libelle')!r}.")
+        chemins = []
+        for f in fichiers:
+            c = Path(str(f)).expanduser().resolve()
+            if not any(c == r or r in c.parents for r in racines):
+                raise PreinscriptionError(f"{ou} : fichier hors des dossiers autorisés (ED_PREINS_PIECES_RACINES) : {c.name}.")
+            if not c.is_file():
+                raise PreinscriptionError(f"{ou} : fichier introuvable : {c.name}.")
+            if c.suffix.lower() not in _TYPES_PIECE:
+                raise PreinscriptionError(f"{ou} : type de fichier refusé par le formulaire : {c.name} (images, pdf, odt, doc, docx).")
+            if not 0 < c.stat().st_size <= PIECE_TAILLE_MAX:
+                raise PreinscriptionError(f"{ou} : fichier vide ou trop lourd : {c.name}.")
+            chemins.append(c)
+        if len(chemins) > 1 and any(c.suffix.lower() not in _TYPES_FUSIONNABLES for c in chemins):
+            raise PreinscriptionError(f"{ou} : la pièce {piece.get('libelle')!r} a plusieurs fichiers : seuls les PDF et les images se fusionnent.")
+        plan.append({"id": piece.get("id"), "libelle": piece.get("libelle"), "fichiers": chemins})
+    return plan
+
+
+async def deposer_pieces(client: "PreinscriptionClient", eleve: dict[str, Any], plan: list[dict[str, Any]]) -> None:
+    """Dépose les fichiers puis complète l'élève comme le front : `etat` « accepte » sur la pièce,
+    une entrée `piecesDossierTemporaires` par pièce (`idGenerique`, `nomGenerique`, `nom`, `unc`)."""
+    for piece in plan:
+        unc = None
+        for fichier in piece["fichiers"]:
+            unc = await client.televerser(fichier, unc)
+        nom = piece["fichiers"][0].name if len(piece["fichiers"]) == 1 else f"{len(piece['fichiers'])} pages"
+        for p in eleve["piecesDossier"]:
+            if p.get("id") == piece["id"]:
+                p["etat"] = "accepte"
+        eleve["piecesDossierTemporaires"].append(
+            {"idGenerique": piece["id"], "nomGenerique": piece["libelle"], "nom": nom, "unc": unc})
+
+
 # -------------------------------------------------------------------------- journal
 
 
@@ -533,8 +631,8 @@ async def referentiel(client: PreinscriptionClient, rne: str) -> dict[str, Any]:
     resume["situations_familiales"] = [s.get("situation") for s in await client.situations_familiales(rne)]
     resume["limites_de_l_envoi"] = (
         "Géré : 1 responsable ou 2 (conjoint à la même adresse), adresse en France, naissance en texte libre "
-        "(département 999), nationalité française, un vœu, questions à liste de choix. Refusé : autre adresse, "
-        "régime, options, dépôt de pièces, pièce obligatoire.")
+        "(département 999), nationalité française, un vœu, questions à liste de choix. Pièces : fichiers locaux déposés avec le dossier (« pieces » de l'élève). Refusé : autre adresse, "
+        "régime, options, classe à pièce obligatoire.")
     return resume
 
 
@@ -564,6 +662,10 @@ async def envoyer_dossier(client: PreinscriptionClient, rne: str, dossier: dict[
                           confirm: bool = False, repere: str = "", forcer_doublon: bool = False) -> dict[str, Any]:
     rne = verifier_rne(rne)
     controler_saisie(dossier)
+    # Les pièces se traitent à part : le reste du dossier garde la forme relevée le 11/12/2026.
+    pieces_saisies = [e.get("pieces") if isinstance(e, dict) else None for e in dossier["eleves"]]
+    dossier = {**dossier, "eleves": [{k: v for k, v in e.items() if k != "pieces"} if isinstance(e, dict) else e
+                                     for e in dossier["eleves"]]}
     infos = await client.infos(rne)
     premier = dossier["responsables"][0] if isinstance(dossier["responsables"][0], dict) else {}
     code_postal = str(premier.get("code_postal") or "").strip()
@@ -582,7 +684,13 @@ async def envoyer_dossier(client: PreinscriptionClient, rne: str, dossier: dict[
             deja.append(f"{qui} : déjà envoyé par ce connecteur le {journal[empreinte(rne, e)].get('envoye_le')}")
         elif await client.eleve_existe(rne, e):
             deja.append(f"{qui} : déjà pré-inscrit selon EcoleDirecte")
-    apercu = {"rne": rne, "recapitulatif": recapitulatif(inscriptions), "deja_pre_inscrits": deja}
+    plans = [plan_pieces(pieces_saisies[i], e, f"Élève {i + 1}") for i, e in enumerate(inscriptions["eleves"])]
+    recap = recapitulatif(inscriptions)
+    for fiche, plan in zip(recap["eleves"], plans):
+        prevues = {p["libelle"] for p in plan}
+        fiche["pieces_a_deposer"] = {p["libelle"]: [f.name for f in p["fichiers"]] for p in plan}
+        fiche["pieces_non_deposees"] = [x for x in fiche["pieces_non_deposees"] if x not in prevues]
+    apercu = {"rne": rne, "recapitulatif": recap, "deja_pre_inscrits": deja}
 
     if not confirm:
         return {**apercu, "simulation": True,
@@ -592,6 +700,8 @@ async def envoyer_dossier(client: PreinscriptionClient, rne: str, dossier: dict[
     if deja and not forcer_doublon:
         raise PreinscriptionError("Envoi refusé, élève(s) déjà pré-inscrit(s) : " + " ; ".join(deja)
                                   + ". (forcer_doublon=True seulement sur demande explicite.)")
+    for e, plan in zip(inscriptions["eleves"], plans):
+        await deposer_pieces(client, e, plan)
     await client.envoyer(rne, inscriptions)
     noter_envoi(rne, inscriptions, repere)
     return {**apercu, "simulation": False, "envoye": True,

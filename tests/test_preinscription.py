@@ -164,7 +164,7 @@ def test_classes_non_gerees_et_site_inactif():
 
 def test_chemins_fermes_et_rne():
     assert {v for v in m._CHEMINS.values()} == {"get", "post"}
-    assert [c for c, v in m._CHEMINS.items() if v == "post"] == ["v3/preinscription/envoiDossier"]
+    assert [c for c, v in m._CHEMINS.items() if v == "post"] == ["v3/preinscription/envoiDossier", "v3/televersement"]
     with pytest.raises(m.PreinscriptionError, match="RNE invalide"):
         m.verifier_rne("abc")
 
@@ -276,3 +276,75 @@ async def test_referentiel_et_lieux(journal):
     assert (await m.lieux(client, RNE, departement="00", ville="autre"))["communes"] == [VILLES[1]]
     with pytest.raises(m.PreinscriptionError, match="Donner"):
         await m.lieux(client, RNE)
+
+
+# ------------------------------------------------------------------ dépôt de pièces
+def _avec_pieces(tmp_path, monkeypatch, noms):
+    monkeypatch.setenv("ED_PREINS_PIECES_RACINES", str(tmp_path))
+    fichiers = []
+    for n in noms:
+        f = tmp_path / n
+        f.write_bytes(b"%PDF-1.4 contenu fictif")
+        fichiers.append(str(f))
+    return dossier(classe="06-CE1", reponses={"1": "non"}, pieces=[{"piece": "livret de famille", "fichiers": fichiers}])
+
+
+@respx.mock
+async def test_simulation_avec_pieces_ne_depose_rien(journal, tmp_path, monkeypatch):
+    routes = _mock()
+    depot = respx.post(f"{RACINE}v3/televersement.awp").mock(return_value=_ok({"unc": "x"}))
+    r = await m.envoyer_dossier(m.PreinscriptionClient(), RNE, _avec_pieces(tmp_path, monkeypatch, ["livret.pdf"]))
+    fiche = r["recapitulatif"]["eleves"][0]
+    assert fiche["pieces_a_deposer"] == {"Livret de famille": ["livret.pdf"]} and fiche["pieces_non_deposees"] == []
+    assert not depot.called and not routes["envoi"].called
+
+
+@respx.mock
+async def test_envoi_depose_les_pieces_comme_le_front(journal, tmp_path, monkeypatch):
+    monkeypatch.setenv("ED_ADMIN_PREINSCRIPTION_ACTIF", "1")
+    routes = _mock()
+    depot = respx.post(f"{RACINE}v3/televersement.awp").mock(
+        side_effect=[_ok({"unc": "unc-1"}), _ok({"unc": "unc-2"})])
+    d = _avec_pieces(tmp_path, monkeypatch, ["page1.pdf", "page2.pdf"])
+    r = await m.envoyer_dossier(m.PreinscriptionClient(), RNE, d, confirm=True)
+    assert r["envoye"] is True and depot.call_count == 2
+    premier, second = (c.request for c in depot.calls)
+    assert premier.url.params["verbe"] == "post" and premier.url.params["mode"] == "PREINS"
+    assert b'name="file"; filename="page1.pdf"' in premier.content and b"fichierPrecedent" not in premier.content
+    assert b'"fichierPrecedent": {"unc": "unc-1"}' in second.content
+    eleve = decode_body(routes["envoi"].calls[0].request)["inscriptions"]["eleves"][0]
+    assert eleve["piecesDossier"][0]["etat"] == "accepte"
+    assert eleve["piecesDossierTemporaires"] == [
+        {"idGenerique": 19, "nomGenerique": "Livret de famille", "nom": "2 pages", "unc": "unc-2"}]
+    assert "pieces" not in eleve
+
+
+@pytest.mark.parametrize("pieces, attendu", [
+    ([{"piece": "Bulletin", "fichiers": ["x.pdf"]}], "absente de la classe"),
+    ([{"piece": "Livret de famille", "fichiers": ["absent.pdf"]}], "introuvable"),
+    ([{"piece": "Livret de famille", "fichiers": ["/etc/hosts"]}], "hors des dossiers autorisés"),
+    ([{"piece": "Livret de famille", "fichiers": []}], "aucun fichier"),
+    ("livret.pdf", "attend une liste"),
+])
+@respx.mock
+async def test_pieces_refusees_avant_tout_depot(journal, tmp_path, monkeypatch, pieces, attendu):
+    monkeypatch.setenv("ED_ADMIN_PREINSCRIPTION_ACTIF", "1")
+    monkeypatch.setenv("ED_PREINS_PIECES_RACINES", str(tmp_path))
+    routes = _mock()
+    depot = respx.post(f"{RACINE}v3/televersement.awp").mock(return_value=_ok({"unc": "x"}))
+    if isinstance(pieces, list):
+        pieces = [{**p, "fichiers": [f if f.startswith("/") else str(tmp_path / f) for f in p["fichiers"]]} for p in pieces]
+    d = dossier(classe="06-CE1", reponses={"1": "non"}, pieces=pieces)
+    with pytest.raises(m.PreinscriptionError, match=attendu):
+        await m.envoyer_dossier(m.PreinscriptionClient(), RNE, d, confirm=True)
+    assert not depot.called and not routes["envoi"].called
+
+
+@respx.mock
+async def test_depot_refuse_par_l_api_n_envoie_pas_le_dossier(journal, tmp_path, monkeypatch):
+    monkeypatch.setenv("ED_ADMIN_PREINSCRIPTION_ACTIF", "1")
+    routes = _mock()
+    respx.post(f"{RACINE}v3/televersement.awp").mock(return_value=httpx.Response(200, json={"code": 550}))
+    with pytest.raises(m.PreinscriptionError, match="Dépôt de pièce refusé"):
+        await m.envoyer_dossier(m.PreinscriptionClient(), RNE, _avec_pieces(tmp_path, monkeypatch, ["a.pdf"]), confirm=True)
+    assert not routes["envoi"].called and not journal.exists()

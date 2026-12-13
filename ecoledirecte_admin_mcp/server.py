@@ -782,10 +782,15 @@ async def ed_admin_preinscription_envoyer(dossier: dict[str, Any], confirm: bool
           "reponses": {"<id de la question>": "non"}}
        ]}
     Facultatifs : nom_naissance, telephone, profession, societe, situation_familiale,
-    complement1, complement2 (responsable) ; autres_prenoms (élève).
+    complement1, complement2 (responsable) ; autres_prenoms (élève) ;
+    pieces (élève) : [{"piece": "<libellé exact d'une pièce de la classe>",
+    "fichiers": ["<chemin local>", ...]}] — fichiers lus sous ED_PREINS_PIECES_RACINES
+    (défaut ~/Charlemagne), images / pdf / odt / doc / docx ; plusieurs PDF ou images
+    pour une pièce sont fusionnés en un document. La simulation liste les pièces
+    prévues sans rien déposer ; les fichiers ne partent qu'avec confirm=True.
 
     Garde-fous : ED_ADMIN_PREINSCRIPTION_ACTIF=1 (jamais sur Azure) ; refus de tout
-    ce qui n'a pas été relevé (autre adresse, régime, options, pièces, naissance
+    ce qui n'a pas été relevé (autre adresse, régime, options, naissance
     choisie dans la liste, nationalité non française) ; refus d'un élève déjà
     envoyé (journal local sans nom) ou déjà pré-inscrit selon EcoleDirecte, sauf
     `forcer_doublon=True` demandé explicitement. `repere` : référence libre de la
