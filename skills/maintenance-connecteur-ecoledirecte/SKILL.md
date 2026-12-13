@@ -140,3 +140,8 @@ Quatre paramètres (adresse et présentation de la page contact, en-tête et pag
 Les skills livrées avec le connecteur sont dans le dossier `skills/` du dépôt ; ce sont des éditions génériques. Une école qui les adapte (noms, adresses, comptes, chiffres de ses campagnes) range sa version dans un dépôt privé et charge celle-là dans Claude ; le dépôt public ne reçoit jamais de donnée propre à une école.
 
 Avant tout commit, rechercher les noms d'élèves et de familles réels (liste tirée de la base, `git grep -w -F -f`), y compris dans les **tests** : des données de test doivent être inventées.
+
+## Pré-inscriptions : doublon côté serveur et lieux
+- `envoiDossier` répond 512 « Un dossier de préinscription est déjà ouvert pour l'élève … » tant qu'un dossier du même élève existe chez l'établissement : `forcer_doublon=True` ne lève que le contrôle du journal local. Pour renvoyer un dossier corrigé, l'établissement supprime d'abord l'ancien. Un élève dont la date de naissance change est vu comme un autre élève.
+- `villes_departement` renvoie `codeInsee` et `libelle` ; `etablissements(codeInsee)` renvoie `code` (numéro d'établissement) et `libelle` ; `etablissement_actuel = {"code", "code_commune"}`. Les communes sont écrites avec « ST » pour « Saint ».
+- Lire les pièces jointes (texte du PDF ou première page) avant de les classer et de construire le dossier : elles corrigent souvent la date de naissance, l'adresse et l'école saisies.
