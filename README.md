@@ -108,7 +108,7 @@ canal** (formulaire du site web, papier). Relevé : [`docs/cartographie-api-prei
 |---|---|
 | `ed_admin_preinscription_referentiel(rne?)` | ce que le formulaire propose : classes ouvertes, questions et pièces par classe, années, codes (formations, liens, CSP) ; `envoi_possible` par classe |
 | `ed_admin_preinscription_lieux(code_postal? / departement?+ville? / code_commune?)` | communes d'un code postal, communes d'un département, établissements scolaires d'une commune |
-| `ed_admin_preinscription_envoyer(dossier, confirm?, repere?, forcer_doublon?)` | simulation par défaut (contrôles + récapitulatif + élèves déjà pré-inscrits) ; `confirm=True` envoie le dossier |
+| `ed_admin_preinscription_envoyer(dossier, confirm?, repere?, forcer_doublon?)` | simulation par défaut (contrôles + récapitulatif + élèves déjà pré-inscrits) ; `confirm=True` envoie le dossier, avec les pièces locales indiquées dans `pieces` (déposées à ce moment-là seulement) |
 
 - RNE : argument `rne`, sinon `ED_ADMIN_PREINSCRIPTION_RNE`, sinon l'unique établissement du compte admin.
 - Envoi : `ED_ADMIN_PREINSCRIPTION_ACTIF=1` (jamais sur Azure). Un dossier envoyé arrive dans Charlemagne et

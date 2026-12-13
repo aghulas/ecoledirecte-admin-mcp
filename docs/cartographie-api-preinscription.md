@@ -30,7 +30,7 @@ navigateur avant de partir** (fiche fictive). Aucune donnée de famille dans ce 
 | `v3/preinscription/etablissements` | get | `codeCommune=<INSEE>` | `{}` | `{etablissements: [{code, libelle, statut, adresse, codeCommune}]}` (`statut` "0" = public) |
 | `v3/preinscription/eleveExiste` | get | — | `{codeOgec, eleve}` | `{existe: bool}` |
 | `v3/preinscription/envoiDossier` | **post** | — | `{inscriptions, codeOgec}` | (aucune) |
-| `v3/televersement` | post | `mode=PREINS` | multipart `data` + `file` | dépôt d'une pièce — **non relevé, non utilisé** |
+| `v3/televersement` | post | `mode=PREINS` | multipart `data` + `file` | dépôt d'un fichier de pièce (relevé le 13/12/2026, voir §4 bis) |
 | `v3/<…>/options` | get | — | `{rangOption, codeOgec, idFiliere}` | options d'une formation — **non relevé** |
 
 `eleveExiste` plante (550) si `eleve` n'a pas la forme complète d'un élève du dossier : lui passer
@@ -89,11 +89,22 @@ deux classes du même formulaire peuvent demander des choses différentes.
   `jour` / `mois` / `annee` / `heure` / `minute` vides, et `valeurs` précédé de l'option vide
   « Veuillez sélectionner une option ».
 
+## 4 bis. Dépôt de pièces (relevé le 13/12/2026 dans `main-*.js`, validé en réel par deux dépôts fictifs)
+
+`uploadFile` du front : `POST v3/televersement.awp?verbe=post&mode=PREINS&v=<version>`, multipart : `data` =
+JSON `{"fichierPrecedent": {"unc": "<unc précédent>"}}` (objet vide pour le premier fichier) et `file`. Réponse :
+`data.unc` (chemin temporaire côté serveur). Pour une pièce en plusieurs pages (PDF ou images seulement), chaque
+fichier suivant passe l'`unc` renvoyé par le précédent ; le serveur renvoie alors l'`unc` d'un PDF fusionné.
+Types acceptés par le front : images, pdf, odt, doc, docx. Le dépôt ne crée aucun dossier.
+
+Dans l'élève envoyé : la pièce de `piecesDossier` passe à `etat: "accepte"` et `piecesDossierTemporaires` reçoit
+une entrée par pièce : `{idGenerique: <id de la pièce>, nomGenerique: <libellé>, nom: <nom du fichier, ou
+« N pages »>, unc: <dernier unc>}`.
+
 ## 5. Non relevé (refusé par le connecteur)
 
 Responsable à une autre adresse ; commune de naissance choisie dans la liste ; nationalité autre que
-française ; régime scolaire ; options ; plusieurs vœux ; plusieurs formations pour une classe ; dépôt de
-pièces ; question complémentaire qui n'est pas une liste de choix ; rôle de `nePasEnvoyer`.
+française ; régime scolaire ; options ; plusieurs vœux ; plusieurs formations pour une classe ; question complémentaire qui n'est pas une liste de choix ; rôle de `nePasEnvoyer`.
 
 ## 6. Ce que le formulaire ne fait pas
 

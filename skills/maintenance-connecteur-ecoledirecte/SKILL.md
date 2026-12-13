@@ -91,6 +91,7 @@ Plusieurs sessions travaillent sur ce dépôt : suivre `CLAUDE.md` à la racine 
 - `eleveExiste` plante (code 550) si l'élève n'a pas la forme complète du dossier : toujours lui passer l'élève tel qu'il sera envoyé.
 - Questions, pièces et formation se règlent classe par classe côté établissement : relire le référentiel avant chaque campagne, ne rien coder en dur.
 - Journal des envois : empreintes SHA-256 seulement, jamais de nom ; ne pas y ajouter de champ nominatif.
+- Dépôt de pièces (v0.17.0, 13/12/2026) : champ `pieces` de l'élève, fichiers locaux sous `ED_PREINS_PIECES_RACINES`, `v3/televersement` (mode PREINS) puis `piecesDossierTemporaires` ; rien n'est déposé en simulation. Relevé : §4 bis de la cartographie.
 - Tests : `tests/test_preinscription.py` (données synthétiques, `respx`). L'API n'est pas joignable depuis une session cloud : la validation en réel se fait sur le poste, d'abord par une **simulation**.
 
 ## Paramètres stockés en base64
