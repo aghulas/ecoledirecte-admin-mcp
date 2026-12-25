@@ -312,6 +312,8 @@ cd ~/dev/ecoledirecte-admin-mcp
 
 ## Déploiement Azure (streamable-http)
 
+> **Déploiement Azure arrêté le 25/12/2026** (décision de Rémi) : le workflow GitHub Actions de déploiement est retiré, le connecteur tourne en local dans Claude Desktop. Ce qui suit décrit l'ancienne installation, gardée pour l'historique ; les Web Apps sont à supprimer dans le portail Azure.
+
 Les deux serveurs vivent dans **ce même dépôt** (deux packages Python distincts,
 `ecoledirecte_admin_mcp` et `ecoledirecte_perso_mcp` — voir `pyproject.toml`) mais
 sont déployés comme **deux Web Apps Azure séparées**, chacune avec sa propre

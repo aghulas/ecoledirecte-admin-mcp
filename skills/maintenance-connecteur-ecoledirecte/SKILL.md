@@ -1,6 +1,6 @@
 ---
 name: maintenance-connecteur-ecoledirecte
-description: Modifier, tester, pousser et documenter le connecteur MCP EcoleDirecte (dépôt ~/dev/ecoledirecte-admin-mcp) : branche, tests, commit, push, déploiement Azure, OpenAPI, spec du projet.
+description: Modifier, tester, pousser et documenter le connecteur MCP EcoleDirecte (dépôt ~/dev/ecoledirecte-admin-mcp) : branche, tests, commit, push, pull request, OpenAPI, spec du projet.
 ---
 
 # Maintenance du connecteur MCP EcoleDirecte
@@ -123,8 +123,8 @@ Quatre paramètres (adresse et présentation de la page contact, en-tête et pag
   pousser depuis le Mac (Desktop Commander), qui a aussi les identifiants GitHub.
 - Commit depuis le Mac (Desktop Commander) : l'outil peut refuser une commande dont le message de commit est écrit dedans (« Command not allowed », par exemple avec un message en heredoc contenant des balises `<div>`) — écrire le message dans un fichier temporaire (`write_file`), puis `git commit -F <fichier>`, et supprimer le fichier.
 - Version dans `pyproject.toml` incrémentée pour un nouvel outil ou paramètre (numéro de correctif pour un correctif).
-- Fusion `--ff-only` dans `main`, push, suppression de la branche.
-- Le push déclenche deux workflows GitHub Actions (déploiement Azure admin et perso) : suivre avec `gh run list --limit 2` (depuis le Mac, sans `sleep` long : l'appel est coupé au bout de 60 s) jusqu'à `success` (plusieurs minutes). Les écritures restent désactivées sur Azure (les variables d'activation, dont `ED_ADMIN_COMPTES_ACTIF` et `ED_ADMIN_CODES_DIR`, n'y sont pas posées).
+- Push de la branche `claude/<sujet>` puis pull request vers `main` : le CI la fusionne s'il est vert et supprime la branche (jamais de fusion `--ff-only` ni de push direct sur `main`).
+- Plus de déploiement Azure depuis le 25/12/2026 (les deux workflows sont retirés) : les connecteurs admin et perso ne tournent qu'en local.
 - Rappeler à l'utilisateur de **redémarrer complètement Claude Desktop** : les outils d'une conversation déjà ouverte gardent l'ancienne version.
 - Toute édition de `claude_desktop_config.json` : sauvegarde horodatée avant, validation JSON après.
 
